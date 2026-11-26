@@ -1,7 +1,8 @@
 import torch
 import torch.nn.functional as F
-from ex02_helpers import extract
 from tqdm import tqdm
+
+from ex02_helpers import extract
 
 
 def linear_beta_schedule(beta_start, beta_end, timesteps):
@@ -11,7 +12,6 @@ def linear_beta_schedule(beta_start, beta_end, timesteps):
     return torch.linspace(beta_start, beta_end, timesteps)
 
 
-# TODO: Transform into task for students
 def cosine_beta_schedule(timesteps, s=0.008):
     """
     cosine schedule as proposed in https://arxiv.org/abs/2102.09672
@@ -50,12 +50,22 @@ class Diffusion:
 
         # define alphas
         # TODO
+        self.alphas = 1 - self.betas  # how much of image is still there
+        self.alphas_product = torch.cumprod(self.alphas, dim=0)  # over all timesteps
+        self.sqrt_alphas_product = torch.sqrt(self.alphas_product)
+        self.noise_coef = torch.sqrt(1 - self.alphas_product)
 
         # calculations for diffusion q(x_t | x_{t-1}) and others
         # TODO
+        self.sqrt_backwards_beta = torch.sqrt(1 / self.alphas)
+        self.alphas_product_old = F.pad(self.alphas_product[:-1],
+                                        (1, 0),
+                                        value=1
+                                        )
 
         # calculations for posterior q(x_{t-1} | x_t, x_0)
         # TODO
+        self.posterior_var = (self.betas * (1 - self.alphas_product_old) / (1 - self.alphas_product))
 
     @torch.no_grad()
     def p_sample(self, model, x, t, t_index):
@@ -78,17 +88,30 @@ class Diffusion:
     # forward diffusion (using the nice property)
     def q_sample(self, x_zero, t, noise=None):
         # TODO (2.2): Implement the forward diffusion process using the beta-schedule defined in the constructor; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
-        pass
+        if noise is None:
+            noise = torch.randn_like(x_zero)
+
+        sqrt_alphas_product_t = extract(self.sqrt_alphas_product, t, x_zero.shape)
+        noise_coef_t = extract(self.noise_coef, t, x_zero.shape)  # extracting coefficients for t
+
+        return (
+                sqrt_alphas_product_t * x_zero + noise_coef_t * noise
+        )
 
     def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1"):
         # TODO (2.2): compute the input to the network using the forward diffusion process and predict the noise using the model; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
+        if noise is None:
+            noise = torch.randn_like(x_zero)
+
+        x_noisy = self.q_sample(x_zero=x_zero, t=t, noise=noise)
+        predicted_noise = denoise_model(x_noisy, t)
 
         if loss_type == 'l1':
             # TODO (2.2): implement an L1 loss for this task
-            loss = None
+            loss = F.l1_loss(noise, predicted_noise)
         elif loss_type == 'l2':
             # TODO (2.2): implement an L2 loss for this task
-            loss = None
+            loss = F.mse_loss(noise, predicted_noise)
         else:
             raise NotImplementedError()
 
