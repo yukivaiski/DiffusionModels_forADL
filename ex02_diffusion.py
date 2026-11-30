@@ -1,6 +1,5 @@
 import torch
 import torch.nn.functional as F
-from tqdm import tqdm
 
 from ex02_helpers import extract
 
@@ -17,7 +16,15 @@ def cosine_beta_schedule(timesteps, s=0.008):
     cosine schedule as proposed in https://arxiv.org/abs/2102.09672
     """
     # TODO (2.3): Implement cosine beta/variance schedule as discussed in the paper mentioned above
-    pass
+    steps = timesteps + 1  # we need one more because we calculate ratios between alphas
+    x = torch.linspace(0, timesteps, steps)
+
+    alphas_cum = torch.cos(((x / timesteps) + s) / (1 + s) * torch.pi / 2)
+    alphas_cum = alphas_cum / alphas_cum[0]  # ensures that alpha starts at 1
+
+    betas = 1 - (alphas_cum[1:] / alphas_cum[:-1])
+
+    return torch.clip(betas, 0, 0.999)
 
 
 def sigmoid_beta_schedule(beta_start, beta_end, timesteps):
@@ -26,7 +33,11 @@ def sigmoid_beta_schedule(beta_start, beta_end, timesteps):
     """
     # TODO (2.3): Implement a sigmoidal beta schedule. Note: identify suitable limits of where you want to sample the sigmoid function.
     # Note that it saturates fairly fast for values -x << 0 << +x
-    pass
+    x = torch.linspace(-6, 6, timesteps)
+    betas = torch.sigmoid(x)
+    betas = beta_start + betas * (beta_end - beta_start)
+
+    return betas
 
 
 class Diffusion:
