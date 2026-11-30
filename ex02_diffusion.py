@@ -76,17 +76,40 @@ class Diffusion:
 
         # calculations for posterior q(x_{t-1} | x_t, x_0)
         # TODO
+        self.sqrt_backwards_alpha = torch.sqrt(1.0 / self.alphas)
         self.posterior_var = (self.betas * (1 - self.alphas_product_old) / (1 - self.alphas_product))
 
     @torch.no_grad()
     def p_sample(self, model, x, t, t_index):
         # TODO (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
 
+        # assuming model takes a batch of images and time encoding and returns a noise tensor for them
+        predicted_noise = model(x, t)
+
+        # only because we are dealing with batches, so we need to do some reshaping..
+        # Reshape scalars from [t_index] to [1, 1, 1, ...] so they broadcast across the batch [B, C, H, W]
+        broadcast_shape = (1,) + (1,) * (x.ndim - 1)
+
+        # alpha, alpha_product and beta at a certain index for entire batch size
+        sqrt_recip_alpha = self.sqrt_backwards_alpha[t_index].reshape(broadcast_shape)
+        beta = self.betas[t_index].reshape(broadcast_shape)
+        noise_coef = self.noise_coef[t_index].reshape(broadcast_shape)
+
         # Equation 11 in the paper
         # Use our model (noise predictor) to predict the mean
 
+        # mean for x_t-1
+        x_prev_mean = sqrt_recip_alpha * (x - (beta / noise_coef) * predicted_noise)
+
+        # variance as beta_t
+        var = self.betas[t_index].reshape(broadcast_shape)
+
         # TODO (2.2): The method should return the image at timestep t-1.
-        pass
+        if t_index > 0:
+            z = torch.randn_like(x)
+            return x_prev_mean + torch.sqrt(var) * z
+        # We don't return noise for the final step
+        return x_prev_mean
 
     # Algorithm 2 (including returning all images)
     @torch.no_grad()
