@@ -8,7 +8,7 @@ from tqdm import tqdm
 import numpy as np
 from pathlib import Path
 import os
-
+from PIL import Image
 from ex02_model import Unet
 from ex02_diffusion import Diffusion, linear_beta_schedule
 from torchvision.utils import save_image
@@ -24,7 +24,7 @@ def parse_args():
     parser.add_argument('--lr', type=float, default=0.003, help='learning rate (default: 0.003)')
     # parser.add_argument('--momentum', type=float, default=0.9, help='SGD momentum (default: 0.9)')
     parser.add_argument('--no_cuda', action='store_true', default=False, help='disables CUDA training')
-    # parser.add_argument('--seed', type=int, default=1, help='random seed (default: 1)')
+    parser.add_argument('--seed', type=int, default=1234, help='random seed (default: 1)')
     parser.add_argument('--log_interval', type=int, default=100, help='how many batches to wait before logging training status')
     parser.add_argument('--save_model', action='store_true', default=False, help='For Saving the current Model')
     parser.add_argument('--run_name', type=str, default="DDPM")
@@ -45,21 +45,52 @@ def parse_args():
 
 
 @torch.no_grad()
-def sample_and_save_images(n_images, diffusor, model, device, store_path, image_size=32, channels=3):
+def sample_and_save_images(
+    n_images,
+    diffusor,
+    model,
+    device,
+    store_path,
+    image_size=32,
+    channels=3,
+    reverse_transform=None,
+    step_stride=10,
+    sample_idx=0,
+    duration_ms=120,
+    upscale=4,
+):
     model.eval()
-    Path(store_path).mkdir(parents=True, exist_ok=True)
+    out_dir = Path(store_path)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    samples = diffusor.sample(
-        model=model,
-        image_size=image_size,
-        batch_size=n_images,
-        channels=channels,
-    )
-    # Scale from [-1, 1] to [0, 1] for saving
-    samples_01 = (samples.clamp(-1.0, 1.0) + 1.0) / 2.0
-    out_file = Path(store_path) / "samples.png"
-    save_image(samples_01, out_file, nrow=min(n_images, 4))
-    return samples
+    # Start from Gaussian noise on device
+    img = torch.randn((n_images, channels, image_size, image_size), device=device)
+    snapshots = [(diffusor.timesteps, img.detach().cpu())] if reverse_transform is not None else None
+
+    for t_index in reversed(range(diffusor.timesteps)):
+        t = torch.full((n_images,), t_index, device=device, dtype=torch.long)
+        img = diffusor.p_sample(model, img, t, t_index)
+
+        if snapshots is not None and (t_index % step_stride == 0 or t_index == 0):
+            snapshots.append((t_index, img.detach().cpu()))
+
+    # Save final grid (x_0)
+    samples_01 = (img.clamp(-1.0, 1.0) + 1.0) / 2.0
+    save_image(samples_01, out_dir / "samples.png", nrow=min(n_images, 4))
+
+    # Build strip and GIF on CPU if reverse_transform is provided
+    if reverse_transform is not None and snapshots:
+        frames = [tensor_to_pil(batch[sample_idx], reverse_transform) for _, batch in snapshots]
+
+        w, h = frames[0].size
+        strip = Image.new("RGB", (w * len(frames), h))
+        for i, frame in enumerate(frames):
+            strip.paste(frame, (i * w, 0))
+        strip.save(out_dir / "timestep_strip.png")
+
+        save_gif(frames, out_dir / "reverse_process.gif", duration_ms=duration_ms, upscale=upscale)
+
+    return img
 
 
 @torch.no_grad()
@@ -124,9 +155,50 @@ def train(model, trainloader, optimizer, diffusor, epoch, device, args):
             break
 
 
-def test(args):
-    # TODO (2.2): implement testing functionality, including generation of stored images.
-    pass
+def tensor_to_pil(img_tensor: torch.Tensor, reverse_transform) -> Image.Image:
+    """Convert a single CHW tensor in [-1, 1] to a PIL Image."""
+    return reverse_transform(img_tensor.detach().cpu())
+
+
+def save_gif(frames, out_path, duration_ms=80, upscale=4):
+    """Save a list of PIL Images as an animated GIF."""
+    if not frames:
+        return
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    resized = [
+        f.resize((f.width * upscale, f.height * upscale), resample=Image.NEAREST) if upscale > 1 else f
+        for f in frames
+    ]
+    resized[0].save(
+        out_path,
+        save_all=True,
+        append_images=resized[1:],
+        duration=duration_ms,
+        loop=0,
+    )
+
+
+@torch.no_grad()
+def make_forward_diffusion_gif(diffusor, x0_single, reverse_transform, out_path, step_stride=2, duration_ms=60):
+    """Animate forward noising q(x_t | x_0) on a single CHW image tensor."""
+    x0_batch = x0_single.unsqueeze(0).to(diffusor.device)
+    noise = torch.randn_like(x0_batch)
+    frames = []
+
+    step_indices = list(range(0, diffusor.timesteps, step_stride))
+    last_idx = diffusor.timesteps - 1
+    if last_idx >= 0 and step_indices[-1] != last_idx:
+        step_indices.append(last_idx)
+
+    for t_val in step_indices:
+        t = torch.full((1,), t_val, device=diffusor.device, dtype=torch.long)
+        x_t = diffusor.q_sample(x0_batch, t, noise=noise)
+        frames.append(tensor_to_pil(x_t[0], reverse_transform))
+
+    save_gif(frames, out_path, duration_ms=duration_ms)
 
 
 def run(args):
@@ -178,15 +250,35 @@ def run(args):
     save_path.mkdir(parents=True, exist_ok=True)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
-    n_images = 8
-    sample_and_save_images(n_images, diffusor, model, device, save_path)
-    torch.save(model.state_dict(), os.path.join("/proj/aimi-adl/models", args.run_name, f"ckpt.pt"))
+    stride = 1 if args.dry_run else max(1, timesteps // 15)
+    samples = sample_and_save_images(
+        n_images=8,
+        diffusor=diffusor,
+        model=model,
+        device=device,
+        store_path=save_path,
+        image_size=image_size,
+        channels=channels,
+        reverse_transform=reverse_transform,
+        step_stride=stride,
+    )
 
     if args.save_model:
         torch.save(model.state_dict(), ckpt_dir / "ckpt.pt")
 
+    if not args.dry_run:
+        sample_x0, _ = testset[0]
+        make_forward_diffusion_gif(
+            diffusor=diffusor,
+            x0_single=sample_x0,
+            reverse_transform=reverse_transform,
+            out_path=save_path / "forward_process.gif",
+            step_stride=max(1, timesteps // 25),
+            duration_ms=80,
+        )
+
 
 if __name__ == '__main__':
     args = parse_args()
-    # TODO (2.2): Add visualization capabilities
     run(args)
+
