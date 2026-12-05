@@ -78,6 +78,18 @@ class Diffusion:
         # TODO
         self.sqrt_backwards_alpha = torch.sqrt(1.0 / self.alphas)
         self.posterior_var = (self.betas * (1 - self.alphas_product_old) / (1 - self.alphas_product))
+        for attr in (
+                "betas",
+                "alphas",
+                "alphas_product",
+                "sqrt_alphas_product",
+                "noise_coef",
+                "sqrt_backwards_beta",
+                "alphas_product_old",
+                "sqrt_backwards_alpha",
+                "posterior_var",
+        ):
+            setattr(self, attr, getattr(self, attr).to(self.device))
 
     @torch.no_grad()
     def p_sample(self, model, x, t, t_index, y=None):
