@@ -80,11 +80,15 @@ class Diffusion:
         self.posterior_var = (self.betas * (1 - self.alphas_product_old) / (1 - self.alphas_product))
 
     @torch.no_grad()
-    def p_sample(self, model, x, t, t_index):
+    def p_sample(self, model, x, t, t_index, y=None):
         # TODO (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
 
         # assuming model takes a batch of images and time encoding and returns a noise tensor for them
-        predicted_noise = model(x, t)
+        # Conditional - so that classifier guidance can also be used
+        if y is not None:
+            predicted_noise = model(x, t, y)
+        else:
+            predicted_noise = model(x, t)
 
         # only because we are dealing with batches, so we need to do some reshaping..
         # Reshape scalars from [t_index] to [1, 1, 1, ...] so they broadcast across the batch [B, C, H, W]
@@ -112,12 +116,20 @@ class Diffusion:
         return x_prev_mean
 
     # Algorithm 2 (including returning all images)
-    @torch.no_grad()
-    def sample(self, model, image_size, batch_size=16, channels=3):
-        # TODO (2.2): Implement the full reverse diffusion loop from random noise to an image, iteratively ''reducing'' the noise in the generated image.
+    def sample(self, model, image_size, batch_size=16, channels=3, y=None, return_all_images=False):
+        model.eval()
+        img = torch.randn((batch_size, channels, image_size, image_size), device=self.device)
+        imgs = [img] if return_all_images else None
 
-        # TODO (2.2): Return the generated images
-        pass
+        for t_index in reversed(range(self.timesteps)):
+            t = torch.full((batch_size,), t_index, device=self.device, dtype=torch.long)
+            img = self.p_sample(model, img, t, t_index, y=y)
+            if return_all_images:
+                imgs.append(img)
+
+        if return_all_images:
+            return imgs
+        return img
 
     # forward diffusion (using the nice property)
     def q_sample(self, x_zero, t, noise=None):
