@@ -92,12 +92,21 @@ class Diffusion:
             setattr(self, attr, getattr(self, attr).to(self.device))
 
     @torch.no_grad()
-    def p_sample(self, model, x, t, t_index, y=None):
+    def p_sample(self, model, x, t, t_index, y=None, guidance_factor=None, null_class=10):
         # TODO (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
 
         # assuming model takes a batch of images and time encoding and returns a noise tensor for them
-        # Conditional - so that classifier guidance can also be used
-        if y is not None:
+        if y is not None and guidance_factor is not None:
+            # classifier-free guidance
+            # predict the noise once with the target class and once with the null class (no class)
+            null_labels = torch.full_like(y, null_class)
+            noise_cond = model(x, t, y)
+            noise_uncond = model(x, t, null_labels)
+
+            # move from the unconditional prediction towards the conditional one
+            # guidance_factor = 0 -> unconditional, 1 -> conditional, > 1 -> extrapolate towards the class
+            predicted_noise = noise_uncond + guidance_factor * (noise_cond - noise_uncond)
+        elif y is not None:
             predicted_noise = model(x, t, y)
         else:
             predicted_noise = model(x, t)
@@ -156,13 +165,13 @@ class Diffusion:
                 sqrt_alphas_product_t * x_zero + noise_coef_t * noise
         )
 
-    def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1"):
+    def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1", label=None):
         # TODO (2.2): compute the input to the network using the forward diffusion process and predict the noise using the model; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
         if noise is None:
             noise = torch.randn_like(x_zero)
 
         x_noisy = self.q_sample(x_zero=x_zero, t=t, noise=noise)
-        predicted_noise = denoise_model(x_noisy, t)
+        predicted_noise = denoise_model(x_noisy, t, label)
 
         if loss_type == 'l1':
             # TODO (2.2): implement an L1 loss for this task

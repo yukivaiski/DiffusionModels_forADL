@@ -12,6 +12,7 @@ from PIL import Image
 from ex02_model import Unet
 from ex02_diffusion import Diffusion, linear_beta_schedule
 from torchvision.utils import save_image
+import matplotlib.pyplot as plt
 
 import argparse
 
@@ -19,6 +20,7 @@ import argparse
 def parse_args():
     parser = argparse.ArgumentParser(description='Train a neural network to diffuse images')
     parser.add_argument('--batch_size', type=int, default=64, help='input batch size for training (default: 64)')
+    parser.add_argument('--guided_diff', action='store_true', help='train and test using classifier-free guided diffusion')
     parser.add_argument('--timesteps', type=int, default=100, help='number of timesteps for diffusion model (default: 100)')
     parser.add_argument('--epochs', type=int, default=5, help='number of epochs to train (default: 5)')
     parser.add_argument('--lr', type=float, default=0.003, help='learning rate (default: 0.003)')
@@ -58,10 +60,13 @@ def sample_and_save_images(
     sample_idx=0,
     duration_ms=120,
     upscale=4,
+    class_label=None,
+    guidance_factor=0.0
 ):
     model.eval()
     out_dir = Path(store_path)
     out_dir.mkdir(parents=True, exist_ok=True)
+    null_class = 10
 
     # Start from Gaussian noise on device
     img = torch.randn((n_images, channels, image_size, image_size), device=device)
@@ -69,7 +74,9 @@ def sample_and_save_images(
 
     for t_index in reversed(range(diffusor.timesteps)):
         t = torch.full((n_images,), t_index, device=device, dtype=torch.long)
-        img = diffusor.p_sample(model, img, t, t_index)
+
+        # sample the image. 
+        img = diffusor.p_sample(model, img, t, t_index, y=torch.full_like(t, class_label), guidance_factor=guidance_factor, null_class=null_class)
 
         if snapshots is not None and (t_index % step_stride == 0 or t_index == 0):
             snapshots.append((t_index, img.detach().cpu()))
@@ -106,17 +113,17 @@ def test(model, testloader, diffusor, device, args, eval_timesteps=None):
     timestep_losses = {t_val: 0.0 for t_val in eval_timesteps}
     num_batches = 0
 
-    for images, _ in testloader:
+    for images, labels in testloader:
         images = images.to(device)
         bsz = len(images)
         num_batches += 1
 
         t_rand = torch.randint(0, diffusor.timesteps, (bsz,), device=device).long()
-        total_loss += diffusor.p_losses(model, images, t_rand, loss_type="l2").item()
+        total_loss += diffusor.p_losses(model, images, t_rand, loss_type="l2", label=labels).item()
 
         for t_val in eval_timesteps:
             t_fixed = torch.full((bsz,), t_val, device=device, dtype=torch.long)
-            timestep_losses[t_val] += diffusor.p_losses(model, images, t_fixed, loss_type="l2").item()
+            timestep_losses[t_val] += diffusor.p_losses(model, images, t_fixed, loss_type="l2", label=labels).item()
 
         if args.dry_run:
             break
@@ -131,21 +138,35 @@ def test(model, testloader, diffusor, device, args, eval_timesteps=None):
 
 
 def train(model, trainloader, optimizer, diffusor, epoch, device, args):
+    model.train()
     batch_size = args.batch_size
     timesteps = args.timesteps
+    guided = args.guided_diff #if we use guided diffusion or not
+    p_uncond = 0.1 #if guided, probability the null-token is used instead of real label
+    null_class = 10
+    total_loss = 0.0
+    num_batches = 0
 
     pbar = tqdm(trainloader)
     for step, (images, labels) in enumerate(pbar):
+
+        if guided:
+            labels_mask = torch.rand_like(labels, dtype=torch.float) < p_uncond
+            # mask some labels with null token according to p_uncond
+            labels = torch.where(labels_mask, torch.full_like(labels, null_class), labels)
 
         images = images.to(device)
         optimizer.zero_grad()
 
         # Algorithm 1 line 3: sample t uniformly for every example in the batch
         t = torch.randint(0, timesteps, (len(images),), device=device).long()
-        loss = diffusor.p_losses(model, images, t, loss_type="l2")
+        loss = diffusor.p_losses(model, images, t, loss_type="l2", label=labels)
 
         loss.backward()
         optimizer.step()
+
+        total_loss += loss.item()
+        num_batches += 1
 
         if step % args.log_interval == 0:
             print('Train Epoch: {} [{}/{} ({:.0f}%)]\tLoss: {:.6f}'.format(
@@ -153,6 +174,23 @@ def train(model, trainloader, optimizer, diffusor, epoch, device, args):
                 100. * step / len(trainloader), loss.item()))
         if args.dry_run:
             break
+
+    # average training loss of this epoch
+    return total_loss / num_batches
+
+
+def plot_losses(train_losses, val_losses, out_path):
+    """Plot train and validation loss per epoch and save the figure."""
+    epochs = range(1, len(train_losses) + 1)
+
+    plt.figure()
+    plt.plot(epochs, train_losses, marker="o", label="train")
+    plt.plot(epochs, val_losses, marker="o", label="val")
+    plt.xlabel("epoch")
+    plt.ylabel("loss")
+    plt.legend()
+    plt.savefig(out_path)
+    plt.close()
 
 
 def tensor_to_pil(img_tensor: torch.Tensor, reverse_transform) -> Image.Image:
@@ -207,9 +245,10 @@ def run(args):
     channels = 3
     epochs = args.epochs
     batch_size = args.batch_size
+    guided = args.guided_diff
     device = "cuda" if not args.no_cuda and torch.cuda.is_available() else "cpu"
 
-    model = Unet(dim=image_size, channels=channels, dim_mults=(1, 2, 4,)).to(device)
+    model = Unet(dim=image_size, channels=channels, dim_mults=(1, 2, 4,), class_free_guidance=guided).to(device)
     optimizer = AdamW(model.parameters(), lr=args.lr)
 
     my_scheduler = lambda x: linear_beta_schedule(0.0001, 0.02, x)
@@ -229,26 +268,33 @@ def run(args):
         ToPILImage(),
     ])
 
-    dataset = datasets.CIFAR10('/proj/aimi-adl/CIFAR10/', download=True, train=True, transform=transform)
+    dataset = datasets.CIFAR10('CIFAR10', download=True, train=True, transform=transform)
     trainset, valset = torch.utils.data.random_split(dataset, [int(len(dataset) * 0.9), len(dataset) - int(len(dataset) * 0.9)])
     trainloader = DataLoader(trainset, batch_size=batch_size, shuffle=True)
     valloader = DataLoader(valset, batch_size=batch_size, shuffle=False)
 
     # Download and load the test data
-    testset = datasets.CIFAR10('/proj/aimi-adl/CIFAR10/', download=True, train=False, transform=transform)
+    testset = datasets.CIFAR10('CIFAR10', download=True, train=False, transform=transform)
     testloader = DataLoader(testset, batch_size=int(batch_size/2), shuffle=True)
-
-    for epoch in range(epochs):
-        train(model, trainloader, optimizer, diffusor, epoch, device, args)
-        test(model, valloader, diffusor, device, args)
-
-    test(model, testloader, diffusor, device, args)
 
     save_path = Path(args.save_dir)
     ckpt_dir = Path(args.ckpt_dir)
 
     save_path.mkdir(parents=True, exist_ok=True)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    train_losses = []
+    val_losses = []
+    for epoch in range(epochs):
+        train_loss = train(model, trainloader, optimizer, diffusor, epoch, device, args)
+        val_loss, _ = test(model, valloader, diffusor, device, args)
+
+        train_losses.append(train_loss)
+        val_losses.append(val_loss)
+        # update the plot after every epoch, so it can be checked while training is running
+        plot_losses(train_losses, val_losses, save_path / "loss_curve.png")
+
+    test(model, testloader, diffusor, device, args)
 
     stride = 1 if args.dry_run else max(1, timesteps // 15)
     samples = sample_and_save_images(
@@ -261,6 +307,9 @@ def run(args):
         channels=channels,
         reverse_transform=reverse_transform,
         step_stride=stride,
+        guided_sampling=guided,
+        class_label=1,
+        guidance_factor=5.0 if guided else None
     )
 
     if args.save_model:
