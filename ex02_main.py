@@ -251,7 +251,8 @@ def run(args):
     model = Unet(dim=image_size, channels=channels, dim_mults=(1, 2, 4,), class_free_guidance=guided).to(device)
     optimizer = AdamW(model.parameters(), lr=args.lr)
 
-    my_scheduler = lambda x: linear_beta_schedule(0.0001, 0.02, x)
+    scale = 1000 / timesteps # beta start and end were chosen for 1000 timesteps
+    my_scheduler = lambda x: linear_beta_schedule(scale * 0.0001, scale * 0.02, x)
     diffusor = Diffusion(timesteps, my_scheduler, image_size, device)
 
     # define image transformations (e.g. using torchvision)
