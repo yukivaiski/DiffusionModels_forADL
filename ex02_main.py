@@ -307,7 +307,6 @@ def run(args):
         channels=channels,
         reverse_transform=reverse_transform,
         step_stride=stride,
-        guided_sampling=guided,
         class_label=1,
         guidance_factor=5.0 if guided else None
     )
