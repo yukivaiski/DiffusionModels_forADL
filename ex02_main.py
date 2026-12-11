@@ -1,3 +1,5 @@
+import json
+
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
@@ -10,11 +12,11 @@ from pathlib import Path
 import os
 from PIL import Image
 from ex02_model import Unet
-from ex02_diffusion import Diffusion, linear_beta_schedule
 from torchvision.utils import save_image
 import matplotlib.pyplot as plt
-
 import argparse
+from ex02_diffusion import Diffusion, linear_beta_schedule, cosine_beta_schedule, sigmoid_beta_schedule
+
 
 
 def parse_args():
@@ -31,6 +33,10 @@ def parse_args():
     parser.add_argument('--save_model', action='store_true', default=False, help='For Saving the current Model')
     parser.add_argument('--run_name', type=str, default="DDPM")
     parser.add_argument('--dry_run', action='store_true', default=False, help='quickly check a single pass')
+    parser.add_argument('--schedule', type=str, default='linear', choices=['linear', 'cosine', 'sigmoid'])
+    parser.add_argument('--guidance_factor', type=float, default=5.0)
+    parser.add_argument('--class_label', type=int, default=1)
+    parser.add_argument('--loss_type', type=str, default='l2', choices=['l1', 'l2'])
     parser.add_argument(
         "--save_dir",
         type=str,
@@ -250,9 +256,17 @@ def run(args):
 
     model = Unet(dim=image_size, channels=channels, dim_mults=(1, 2, 4,), class_free_guidance=guided).to(device)
     optimizer = AdamW(model.parameters(), lr=args.lr)
+    scale = 1000 / timesteps  # beta start and end were chosen for 1000 timesteps
 
-    scale = 1000 / timesteps # beta start and end were chosen for 1000 timesteps
-    my_scheduler = lambda x: linear_beta_schedule(scale * 0.0001, scale * 0.02, x)
+    if args.schedule == "linear":
+        my_scheduler = lambda x: linear_beta_schedule(scale * 0.0001, scale * 0.02, x)
+    elif args.schedule == "sigmoid":
+        my_scheduler = lambda x: sigmoid_beta_schedule(scale * 0.0001, scale * 0.02, x)
+    elif args.schedule == "cosine":
+        my_scheduler = lambda x: cosine_beta_schedule(x)
+    else:
+        raise ValueError(f"Unknown schedule: {args.schedule}")
+
     diffusor = Diffusion(timesteps, my_scheduler, image_size, device)
 
     # define image transformations (e.g. using torchvision)
@@ -278,11 +292,13 @@ def run(args):
     testset = datasets.CIFAR10('CIFAR10', download=True, train=False, transform=transform)
     testloader = DataLoader(testset, batch_size=int(batch_size/2), shuffle=True)
 
-    save_path = Path(args.save_dir)
-    ckpt_dir = Path(args.ckpt_dir)
-
+    save_path = Path(args.save_dir) / args.run_name
+    ckpt_dir = Path(args.ckpt_dir) / args.run_name
     save_path.mkdir(parents=True, exist_ok=True)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    with open(save_path / "config.json", "w") as f:
+        json.dump(vars(args), f, indent=2)
 
     train_losses = []
     val_losses = []
@@ -295,9 +311,21 @@ def run(args):
         # update the plot after every epoch, so it can be checked while training is running
         plot_losses(train_losses, val_losses, save_path / "loss_curve.png")
 
-    test(model, testloader, diffusor, device, args)
+    test_loss, per_t_losses = test(model, testloader, diffusor, device, args)
+    with open(save_path / "metrics.json", "w") as f:
+        json.dump(
+            {
+                "final_train_loss": train_losses[-1] if train_losses else None,
+                "final_val_loss": val_losses[-1] if val_losses else None,
+                "test_loss": test_loss,
+                "test_per_t": {str(k): v for k, v in per_t_losses.items()},
+            },
+            f,
+            indent=2,
+        )
 
     stride = 1 if args.dry_run else max(1, timesteps // 15)
+
     samples = sample_and_save_images(
         n_images=8,
         diffusor=diffusor,
@@ -308,8 +336,8 @@ def run(args):
         channels=channels,
         reverse_transform=reverse_transform,
         step_stride=stride,
-        class_label=1,
-        guidance_factor=5.0 if guided else None
+        class_label=args.class_label if guided else None,
+        guidance_factor=args.guidance_factor if guided else None,
     )
 
     if args.save_model:
