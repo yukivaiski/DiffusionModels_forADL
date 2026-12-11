@@ -1,7 +1,7 @@
 import torch
 from ex02_diffusion import Diffusion, linear_beta_schedule
 
-tv = torch.load("test_values.pt", map_location="cpu")
+tv = torch.load("ex02_test_values.pt", map_location="cpu")
 q_data = tv["q_sample"]
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
