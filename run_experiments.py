@@ -17,6 +17,7 @@ GRID = {
     "schedule": ["linear", "cosine", "sigmoid"],
     "timesteps": [250, 500, 1000],
     "guided_diff": [True],
+    "guidance_factor": [5.0],
     "loss_type": ["l2"],
 }
 
