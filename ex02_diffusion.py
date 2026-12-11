@@ -19,7 +19,7 @@ def cosine_beta_schedule(timesteps, s=0.008):
     steps = timesteps + 1  # we need one more because we calculate ratios between alphas
     x = torch.linspace(0, timesteps, steps)
 
-    alphas_cum = torch.cos(((x / timesteps) + s) / (1 + s) * torch.pi / 2)
+    alphas_cum = torch.cos(((x / timesteps) + s) / (1 + s) * torch.pi / 2) ** 2
     alphas_cum = alphas_cum / alphas_cum[0]  # ensures that alpha starts at 1
 
     betas = 1 - (alphas_cum[1:] / alphas_cum[:-1])
