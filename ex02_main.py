@@ -121,6 +121,7 @@ def test(model, testloader, diffusor, device, args, eval_timesteps=None):
 
     for images, labels in testloader:
         images = images.to(device)
+        labels = labels.to(device) if labels is not None else None
         bsz = len(images)
         num_batches += 1
 
@@ -162,6 +163,7 @@ def train(model, trainloader, optimizer, diffusor, epoch, device, args):
             labels = torch.where(labels_mask, torch.full_like(labels, null_class), labels)
 
         images = images.to(device)
+        labels = labels.to(device) if labels is not None else None
         optimizer.zero_grad()
 
         # Algorithm 1 line 3: sample t uniformly for every example in the batch
