@@ -16,6 +16,7 @@ SEED = 1234
 GRID = {
     "schedule": ["linear", "cosine", "sigmoid"],
     "timesteps": [250, 500, 1000],
+    "guided_diff": [True],
     "loss_type": ["l2"],
 }
 
