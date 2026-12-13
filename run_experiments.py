@@ -14,9 +14,9 @@ SEED = 1234
 
 # Hyperparameter grid to compare
 GRID = {
-    "schedule": ["cosine"],
+    "schedule": ["cosine", "linear", "sigmoid"],
     "timesteps": [250, 500, 1000],
-    "guided_diff": [True],
+    "guided_diff": [True, False],
     "guidance_factor": [5.0],
     "loss_type": ["l2"],
 }
