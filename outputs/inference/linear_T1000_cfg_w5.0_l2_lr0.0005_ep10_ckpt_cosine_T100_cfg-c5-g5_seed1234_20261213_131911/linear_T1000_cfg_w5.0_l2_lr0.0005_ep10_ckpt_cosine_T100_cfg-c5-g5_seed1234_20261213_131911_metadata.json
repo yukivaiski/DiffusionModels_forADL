@@ -1,0 +1,33 @@
+{
+  "run_tag": "linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911",
+  "timestamp": "20261213_131911",
+  "ckpt_path": "/home/cip/ai2026/so57fane/DiffusionModels_forADL/outputs/sweep_20261211_132657/checkpoints/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10/ckpt.pt",
+  "device": "cuda",
+  "num_snapshots": 18,
+  "args": {
+    "ckpt_path": "outputs/sweep_20261211_132657/checkpoints/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10/ckpt.pt",
+    "model_name": null,
+    "config_path": null,
+    "out_dir": "outputs/inference",
+    "num_images": 8,
+    "image_size": 32,
+    "channels": 3,
+    "timesteps": 100,
+    "schedule": "cosine",
+    "guided_diff": true,
+    "class_label": 5,
+    "guidance_factor": 5.0,
+    "null_class": 10,
+    "step_stride": null,
+    "sample_idx": 0,
+    "duration_ms": 120,
+    "upscale": 4,
+    "seed": 1234,
+    "no_cuda": false
+  },
+  "outputs": {
+    "samples": "outputs/inference/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911_samples.png",
+    "timestep_strip": "outputs/inference/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911_timestep_strip.png",
+    "reverse_process_gif": "outputs/inference/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911/linear_T1000_cfg_w5.0_l2_lr0.0005_ep10_ckpt_cosine_T100_cfg-c5-g5_seed1234_20261213_131911_reverse_process.gif"
+  }
+}
