@@ -127,7 +127,8 @@ class Diffusion:
         x_prev_mean = sqrt_recip_alpha * (x - (beta / noise_coef) * predicted_noise)
 
         # variance as beta_t
-        var = self.betas[t_index].reshape(broadcast_shape)
+        # using posterior var instead of beta_t
+        var = self.posterior_var[t_index].reshape(broadcast_shape)
 
         # TODO (2.2): The method should return the image at timestep t-1.
         if t_index > 0:
