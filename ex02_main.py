@@ -75,17 +75,30 @@ def sample_and_save_images(
     null_class = 10
 
     # Start from Gaussian noise on device
+    # Start from Gaussian noise on device
     img = torch.randn((n_images, channels, image_size, image_size), device=device)
     snapshots = [(diffusor.timesteps, img.detach().cpu())] if reverse_transform is not None else None
+
+    y = (
+        torch.full((n_images,), class_label, device=device, dtype=torch.long)
+        if class_label is not None
+        else None
+    )
+    eff_guidance = guidance_factor if y is not None else None
 
     for t_index in reversed(range(diffusor.timesteps)):
         t = torch.full((n_images,), t_index, device=device, dtype=torch.long)
 
-        # sample the image. 
-        img = diffusor.p_sample(model, img, t, t_index, y=torch.full_like(t, class_label), guidance_factor=guidance_factor, null_class=null_class)
+        img = diffusor.p_sample(
+            model,
+            img,
+            t,
+            t_index,
+            y=y,
+            guidance_factor=eff_guidance,
+            null_class=null_class,
+        )
 
-        if snapshots is not None and (t_index % step_stride == 0 or t_index == 0):
-            snapshots.append((t_index, img.detach().cpu()))
 
     # Save final grid (x_0)
     samples_01 = (img.clamp(-1.0, 1.0) + 1.0) / 2.0
